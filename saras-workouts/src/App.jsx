@@ -1,4 +1,29 @@
 import { useState, useEffect } from "react";
+import { Line } from "recharts";
+
+const EXERCISE_TYPE = {
+  "fw1": "bodyweight", "fw2": "bodyweight", "fw3": "bodyweight",
+  "fs1": "weights", "fs2": "bodyweight", "fs3": "weights",
+  "fs4": "weights", "fs5": "bodyweight", "fs6": "bodyweight",
+  "fs7": "bodyweight", "fs8": "weights", "fs9": "weights",
+  "fc1": "machine", "fc2": "machine", "fc3": "bodyweight",
+  "fc4": "bodyweight", "fc5": "bodyweight",
+  "lw1": "bodyweight", "lw2": "bodyweight", "lw3": "bodyweight",
+  "ls1": "weights", "ls2": "bodyweight", "ls3": "bodyweight",
+  "ls4": "bodyweight", "ls5": "machine", "ls6": "bodyweight",
+  "ls7": "weights", "ls8": "machine", "ls9": "bodyweight",
+  "lc1": "machine", "lc2": "machine", "lc3": "bodyweight",
+  "lc4": "bodyweight", "lc5": "bodyweight",
+  "uw1": "bodyweight", "uw2": "bodyweight", "uw3": "bodyweight", "uw4": "bodyweight",
+  "us1": "weights", "us2": "weights", "us3": "weights",
+  "us4": "bodyweight", "us5": "bodyweight", "us6": "weights",
+  "us7": "weights", "us8": "weights", "us9": "weights",
+  "us10": "weights", "us11": "weights",
+  "uc1": "machine", "uc2": "machine", "uc3": "bodyweight",
+  "uc4": "bodyweight", "uc5": "bodyweight",
+};
+
+const TYPE_ICON = { bodyweight: "🤸", weights: "🏋️", machine: "⚙️" };
 
 const VIDEO_LINKS = {
   "fw1": "https://www.youtube.com/results?search_query=inchworm+exercise+how+to",
@@ -59,8 +84,7 @@ const VIDEO_LINKS = {
 
 const WORKOUTS = {
   fullBody: {
-    label: "Full Body",
-    emoji: "💪",
+    label: "Full Body", emoji: "💪",
     goal: "Improve total body movement, increase weight, engage core in everything",
     warmUp: [
       { id: "fw1", name: "Inchworm", detail: "1×8" },
@@ -87,8 +111,7 @@ const WORKOUTS = {
     ],
   },
   legs: {
-    label: "Legs",
-    emoji: "🦵",
+    label: "Legs", emoji: "🦵",
     goal: "Increase weight when you can. Focus on slow and controlled.",
     warmUp: [
       { id: "lw1", name: "Leg Swings", detail: "1×10 front/back" },
@@ -115,8 +138,7 @@ const WORKOUTS = {
     ],
   },
   upper: {
-    label: "Upper Body",
-    emoji: "🏋️",
+    label: "Upper Body", emoji: "🏋️",
     goal: "Improve upper body strength, posture, stability while staying controlled.",
     warmUp: [
       { id: "uw1", name: "Band Pull Apart", detail: "1×10" },
@@ -153,67 +175,109 @@ const SECTION_COLORS = {
   cardio: { accent: "#2563EB", label: "Cardio" },
 };
 
+// All strength exercises across all workouts for progress screen
+const ALL_STRENGTH = Object.entries(WORKOUTS).flatMap(([workoutKey, w]) =>
+  (w.strength || []).map(ex => ({ ...ex, workoutKey, workoutLabel: w.label }))
+);
+
 function formatDate(iso) {
   const d = new Date(iso);
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "2-digit" });
 }
 
 function loadStorage(key) {
-  try {
-    const v = localStorage.getItem(key);
-    return v ? JSON.parse(v) : {};
-  } catch {
-    return {};
-  }
+  try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : {}; } catch { return {}; }
+}
+function saveStorage(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
 }
 
-function saveStorage(key, value) {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {}
+// Get PR (max weight) for an exercise from history
+function getPR(exerciseId, history) {
+  const entries = history[exerciseId] || [];
+  if (!entries.length) return null;
+  const nums = entries.map(e => parseFloat(e.weight)).filter(n => !isNaN(n));
+  return nums.length ? Math.max(...nums) : null;
+}
+
+// Get last logged weight for an exercise
+function getLastWeight(exerciseId, history) {
+  const entries = history[exerciseId] || [];
+  if (!entries.length) return "";
+  return entries[entries.length - 1].weight;
+}
+
+// Simple sparkline using SVG
+function Sparkline({ data, isPR }) {
+  if (!data || data.length < 2) return null;
+  const nums = data.map(d => parseFloat(d.weight)).filter(n => !isNaN(n));
+  if (nums.length < 2) return null;
+  const min = Math.min(...nums);
+  const max = Math.max(...nums);
+  const range = max - min || 1;
+  const w = 80, h = 30, pad = 3;
+  const points = nums.map((n, i) => {
+    const x = pad + (i / (nums.length - 1)) * (w - pad * 2);
+    const y = pad + ((max - n) / range) * (h - pad * 2);
+    return `${x},${y}`;
+  }).join(" ");
+  return (
+    <svg width={w} height={h} style={{ display: "block" }}>
+      <polyline points={points} fill="none" stroke="#16A34A" strokeWidth="1.5" strokeLinejoin="round" />
+      {nums.map((n, i) => {
+        const x = pad + (i / (nums.length - 1)) * (w - pad * 2);
+        const y = pad + ((max - n) / range) * (h - pad * 2);
+        const isLast = i === nums.length - 1;
+        return (
+          <circle key={i} cx={x} cy={y} r={isLast ? 3.5 : 2}
+            fill={isLast && isPR ? "#F97316" : "#16A34A"} />
+        );
+      })}
+    </svg>
+  );
 }
 
 export default function App() {
   const [tab, setTab] = useState("fullBody");
-  const [logs, setLogs] = useState(() => loadStorage("sw_logs"));
   const [history, setHistory] = useState(() => loadStorage("sw_history"));
+  const [todayLogs, setTodayLogs] = useState(() => loadStorage("sw_logs"));
   const [editing, setEditing] = useState(null);
-  const [view, setView] = useState("log");
+  const [view, setView] = useState("workout"); // "workout" | "progress" | "exerciseHistory"
   const [historyExercise, setHistoryExercise] = useState(null);
   const [toast, setToast] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(null);
+  const [progressTab, setProgressTab] = useState("fullBody");
 
-  const showToast = (msg) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 2200);
-  };
+  const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(null), 2200); };
 
-  const handleWeightEdit = (exerciseId, currentWeight) => {
-    setEditing({ exerciseId, value: currentWeight || "" });
+  const getDisplayWeight = (exerciseId) => {
+    // Show today's log if exists, else pre-fill from last workout
+    if (todayLogs[exerciseId]) return todayLogs[exerciseId];
+    return getLastWeight(exerciseId, history);
   };
 
   const handleWeightSave = () => {
     if (!editing) return;
     const { exerciseId, value } = editing;
-    const newLogs = { ...logs, [exerciseId]: value };
-    setLogs(newLogs);
-    saveStorage("sw_logs", newLogs);
+    const newTodayLogs = { ...todayLogs, [exerciseId]: value };
+    setTodayLogs(newTodayLogs);
+    saveStorage("sw_logs", newTodayLogs);
     setEditing(null);
 
     const today = new Date().toISOString().split("T")[0];
     const newHistory = { ...history };
     if (!newHistory[exerciseId]) newHistory[exerciseId] = [];
-    const filtered = newHistory[exerciseId].filter((e) => e.date !== today);
-    newHistory[exerciseId] = [...filtered, { date: today, weight: value }].slice(-20);
+    const filtered = newHistory[exerciseId].filter(e => e.date !== today);
+    newHistory[exerciseId] = [...filtered, { date: today, weight: value }].slice(-30);
     setHistory(newHistory);
     saveStorage("sw_history", newHistory);
     showToast("Saved ✓");
   };
 
   const handleDeleteCurrentLog = (exerciseId) => {
-    const newLogs = { ...logs };
+    const newLogs = { ...todayLogs };
     delete newLogs[exerciseId];
-    setLogs(newLogs);
+    setTodayLogs(newLogs);
     saveStorage("sw_logs", newLogs);
     setConfirmDelete(null);
     showToast("Removed ✓");
@@ -222,49 +286,43 @@ export default function App() {
   const handleDeleteHistoryEntry = (exerciseId, entryIndex) => {
     const newHistory = { ...history };
     const entries = [...(newHistory[exerciseId] || [])];
-    const realIndex = entries.length - 1 - entryIndex;
-    entries.splice(realIndex, 1);
+    entries.splice(entries.length - 1 - entryIndex, 1);
     newHistory[exerciseId] = entries;
     setHistory(newHistory);
     saveStorage("sw_history", newHistory);
-
-    const newLogs = { ...logs };
-    if (entries.length === 0) {
-      delete newLogs[exerciseId];
-    } else {
-      newLogs[exerciseId] = entries[entries.length - 1].weight;
-    }
-    setLogs(newLogs);
+    const newLogs = { ...todayLogs };
+    if (entries.length === 0) { delete newLogs[exerciseId]; }
+    else { newLogs[exerciseId] = entries[entries.length - 1].weight; }
+    setTodayLogs(newLogs);
     saveStorage("sw_logs", newLogs);
     setConfirmDelete(null);
     showToast("Entry removed ✓");
-  };
-
-  const openHistory = (exercise) => {
-    setHistoryExercise(exercise);
-    setView("history");
   };
 
   const workout = WORKOUTS[tab];
 
   const renderExercise = (ex, section) => {
     const { accent } = SECTION_COLORS[section];
-    const weight = logs[ex.id] || "";
+    const displayWeight = getDisplayWeight(ex.id);
+    const todayWeight = todayLogs[ex.id] || "";
     const isEditing = editing?.exerciseId === ex.id;
     const hasHistory = history[ex.id]?.length > 0;
     const lastEntry = hasHistory ? history[ex.id][history[ex.id].length - 1] : null;
     const videoUrl = VIDEO_LINKS[ex.id];
+    const typeIcon = TYPE_ICON[EXERCISE_TYPE[ex.id]] || "";
+    const isPreFilled = !todayWeight && displayWeight;
 
     return (
       <div key={ex.id} style={{
-        background: "white", borderRadius: 12,
-        padding: "12px 14px", marginBottom: 8,
-        boxShadow: "0 1px 3px rgba(0,0,0,0.07)",
+        background: "white", borderRadius: 12, padding: "12px 14px",
+        marginBottom: 8, boxShadow: "0 1px 3px rgba(0,0,0,0.07)",
         borderLeft: `3px solid ${accent}`,
       }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
           <div style={{ flex: 1, paddingRight: 8 }}>
-            <div style={{ fontWeight: 600, fontSize: 15, color: "#111", lineHeight: 1.3 }}>{ex.name}</div>
+            <div style={{ fontWeight: 600, fontSize: 15, color: "#111", lineHeight: 1.3 }}>
+              {ex.name} <span style={{ fontSize: 13 }}>{typeIcon}</span>
+            </div>
             <div style={{ fontSize: 12, color: "#888", marginTop: 2 }}>
               {ex.detail}{ex.note ? ` · ${ex.note}` : ""}
             </div>
@@ -276,66 +334,42 @@ export default function App() {
               }}>▶ Watch video</a>
             )}
           </div>
-
           <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 4 }}>
             {isEditing ? (
               <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                <input
-                  autoFocus
-                  type="text"
-                  inputMode="decimal"
-                  placeholder="lbs/kg"
+                <input autoFocus type="text" inputMode="decimal" placeholder="lbs/kg"
                   value={editing.value}
-                  onChange={(e) => setEditing({ ...editing, value: e.target.value })}
-                  onKeyDown={(e) => e.key === "Enter" && handleWeightSave()}
-                  style={{
-                    width: 72, padding: "6px 8px", borderRadius: 8,
-                    border: `2px solid ${accent}`, fontSize: 14,
-                    outline: "none", textAlign: "center",
-                  }}
+                  onChange={e => setEditing({ ...editing, value: e.target.value })}
+                  onKeyDown={e => e.key === "Enter" && handleWeightSave()}
+                  style={{ width: 72, padding: "6px 8px", borderRadius: 8, border: `2px solid ${accent}`, fontSize: 14, outline: "none", textAlign: "center" }}
                 />
-                <button onClick={handleWeightSave} style={{
-                  background: accent, color: "white", border: "none",
-                  borderRadius: 8, padding: "6px 10px",
-                  fontSize: 13, fontWeight: 600, cursor: "pointer",
-                }}>✓</button>
-                <button onClick={() => setEditing(null)} style={{
-                  background: "#F3F4F6", color: "#666", border: "none",
-                  borderRadius: 8, padding: "6px 8px",
-                  fontSize: 13, cursor: "pointer",
-                }}>✕</button>
+                <button onClick={handleWeightSave} style={{ background: accent, color: "white", border: "none", borderRadius: 8, padding: "6px 10px", fontSize: 13, fontWeight: 600, cursor: "pointer" }}>✓</button>
+                <button onClick={() => setEditing(null)} style={{ background: "#F3F4F6", color: "#666", border: "none", borderRadius: 8, padding: "6px 8px", fontSize: 13, cursor: "pointer" }}>✕</button>
               </div>
             ) : (
               <div style={{ display: "flex", gap: 5, alignItems: "center" }}>
-                <button onClick={() => handleWeightEdit(ex.id, weight)} style={{
-                  background: weight ? accent : "#F3F4F6",
-                  color: weight ? "white" : "#9CA3AF",
-                  border: "none", borderRadius: 8,
-                  padding: "6px 12px", fontSize: 13,
-                  fontWeight: 600, cursor: "pointer",
-                  minWidth: 64, textAlign: "center",
+                <button onClick={() => setEditing({ exerciseId: ex.id, value: displayWeight })} style={{
+                  background: todayWeight ? accent : isPreFilled ? "#E8F5E9" : "#F3F4F6",
+                  color: todayWeight ? "white" : isPreFilled ? "#16A34A" : "#9CA3AF",
+                  border: isPreFilled && !todayWeight ? "1.5px dashed #16A34A" : "none",
+                  borderRadius: 8, padding: "6px 12px", fontSize: 13,
+                  fontWeight: 600, cursor: "pointer", minWidth: 64, textAlign: "center",
                 }}>
-                  {weight || "+ weight"}
+                  {displayWeight || "+ weight"}
                 </button>
-                {weight && (
+                {todayWeight && (
                   <button onClick={() => setConfirmDelete({ type: "current", exerciseId: ex.id })} style={{
-                    background: "#FEE2E2", color: "#EF4444",
-                    border: "none", borderRadius: 8,
-                    padding: "6px 8px", fontSize: 12,
-                    cursor: "pointer", fontWeight: 700,
+                    background: "#FEE2E2", color: "#EF4444", border: "none",
+                    borderRadius: 8, padding: "6px 8px", fontSize: 12, cursor: "pointer", fontWeight: 700,
                   }}>✕</button>
                 )}
               </div>
             )}
-            {hasHistory && (
-              <button onClick={() => openHistory(ex)} style={{
-                background: "none", border: "none",
-                color: accent, fontSize: 11,
-                cursor: "pointer", padding: 0,
-                textDecoration: "underline",
-              }}>
-                last: {lastEntry.weight} ({formatDate(lastEntry.date)})
-              </button>
+            {hasHistory && !isEditing && (
+              <button onClick={() => { setHistoryExercise(ex); setView("exerciseHistory"); }} style={{
+                background: "none", border: "none", color: accent,
+                fontSize: 11, cursor: "pointer", padding: 0, textDecoration: "underline",
+              }}>last: {lastEntry.weight} ({formatDate(lastEntry.date)})</button>
             )}
           </div>
         </div>
@@ -350,93 +384,50 @@ export default function App() {
     return (
       <div key={sectionKey} style={{ marginBottom: 20 }}>
         <div style={{ marginBottom: 10 }}>
-          <div style={{
-            background: section.accent, color: "white",
-            borderRadius: 6, padding: "3px 10px",
-            fontSize: 11, fontWeight: 700,
-            letterSpacing: "0.08em", textTransform: "uppercase",
-            display: "inline-block",
-          }}>{section.label}</div>
+          <div style={{ background: section.accent, color: "white", borderRadius: 6, padding: "3px 10px", fontSize: 11, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", display: "inline-block" }}>
+            {section.label}
+          </div>
         </div>
-        {exercises.map((ex) => renderExercise(ex, sectionKey))}
+        {exercises.map(ex => renderExercise(ex, sectionKey))}
       </div>
     );
   };
 
-  const Modal = ({ children }) => (
-    <div style={{
-      position: "fixed", inset: 0,
-      background: "rgba(0,0,0,0.5)",
-      display: "flex", alignItems: "center", justifyContent: "center",
-      zIndex: 200, padding: 20,
-    }}>
-      <div style={{
-        background: "white", borderRadius: 16,
-        padding: 24, maxWidth: 300, width: "100%",
-        textAlign: "center",
-      }}>{children}</div>
+  const DeleteModal = ({ onConfirm }) => (
+    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 300, padding: 20 }}>
+      <div style={{ background: "white", borderRadius: 16, padding: 24, maxWidth: 300, width: "100%", textAlign: "center" }}>
+        <div style={{ fontSize: 32, marginBottom: 8 }}>🗑️</div>
+        <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 8 }}>Remove this entry?</div>
+        <div style={{ color: "#666", fontSize: 13, marginBottom: 20 }}>This can't be undone.</div>
+        <div style={{ display: "flex", gap: 10 }}>
+          <button onClick={() => setConfirmDelete(null)} style={{ flex: 1, padding: "10px", borderRadius: 10, border: "1px solid #E5E7EB", background: "white", fontSize: 14, cursor: "pointer", fontWeight: 600 }}>Cancel</button>
+          <button onClick={onConfirm} style={{ flex: 1, padding: "10px", borderRadius: 10, border: "none", background: "#EF4444", color: "white", fontSize: 14, cursor: "pointer", fontWeight: 600 }}>Remove</button>
+        </div>
+      </div>
     </div>
   );
 
-  const DeleteModal = ({ onConfirm }) => (
-    <Modal>
-      <div style={{ fontSize: 32, marginBottom: 8 }}>🗑️</div>
-      <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 8 }}>Remove this entry?</div>
-      <div style={{ color: "#666", fontSize: 13, marginBottom: 20 }}>This can't be undone.</div>
-      <div style={{ display: "flex", gap: 10 }}>
-        <button onClick={() => setConfirmDelete(null)} style={{
-          flex: 1, padding: "10px", borderRadius: 10,
-          border: "1px solid #E5E7EB", background: "white",
-          fontSize: 14, cursor: "pointer", fontWeight: 600,
-        }}>Cancel</button>
-        <button onClick={onConfirm} style={{
-          flex: 1, padding: "10px", borderRadius: 10,
-          border: "none", background: "#EF4444",
-          color: "white", fontSize: 14,
-          cursor: "pointer", fontWeight: 600,
-        }}>Remove</button>
-      </div>
-    </Modal>
-  );
-
   const Toast = () => toast ? (
-    <div style={{
-      position: "fixed", bottom: 30, left: "50%",
-      transform: "translateX(-50%)",
-      background: "#111", color: "white",
-      padding: "10px 20px", borderRadius: 20,
-      fontSize: 14, fontWeight: 600, zIndex: 100,
-      boxShadow: "0 4px 12px rgba(0,0,0,0.3)",
-      whiteSpace: "nowrap",
-    }}>{toast}</div>
+    <div style={{ position: "fixed", bottom: 90, left: "50%", transform: "translateX(-50%)", background: "#111", color: "white", padding: "10px 20px", borderRadius: 20, fontSize: 14, fontWeight: 600, zIndex: 100, boxShadow: "0 4px 12px rgba(0,0,0,0.3)", whiteSpace: "nowrap" }}>{toast}</div>
   ) : null;
 
-  // History view
-  if (view === "history" && historyExercise) {
+  // Exercise history view
+  if (view === "exerciseHistory" && historyExercise) {
     const entries = history[historyExercise.id] || [];
     const videoUrl = VIDEO_LINKS[historyExercise.id];
+    const typeIcon = TYPE_ICON[EXERCISE_TYPE[historyExercise.id]] || "";
+    const pr = getPR(historyExercise.id, history);
     return (
       <div style={{ minHeight: "100vh", background: "#F9FAFB", fontFamily: "Georgia, serif" }}>
-        <div style={{
-          background: "#111", padding: "16px 20px 14px",
-          position: "sticky", top: 0, zIndex: 10,
-        }}>
-          <button onClick={() => setView("log")} style={{
-            background: "none", border: "none", color: "#F97316",
-            fontSize: 14, cursor: "pointer", padding: 0, marginBottom: 6,
-          }}>← Back</button>
+        <div style={{ background: "#111", padding: "16px 20px 14px", position: "sticky", top: 0, zIndex: 10 }}>
+          <button onClick={() => setView("workout")} style={{ background: "none", border: "none", color: "#F97316", fontSize: 14, cursor: "pointer", padding: 0, marginBottom: 6 }}>← Back</button>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
             <div>
-              <div style={{ color: "white", fontWeight: 700, fontSize: 18 }}>{historyExercise.name}</div>
-              <div style={{ color: "#888", fontSize: 12 }}>Weight history (newest first)</div>
+              <div style={{ color: "white", fontWeight: 700, fontSize: 18 }}>{historyExercise.name} {typeIcon}</div>
+              <div style={{ color: "#888", fontSize: 12 }}>Weight history · newest first</div>
             </div>
             {videoUrl && (
-              <a href={videoUrl} target="_blank" rel="noopener noreferrer" style={{
-                display: "inline-flex", alignItems: "center", gap: 4,
-                background: "#EF4444", color: "white",
-                borderRadius: 8, padding: "6px 12px",
-                fontSize: 12, fontWeight: 700, textDecoration: "none",
-              }}>▶ Video</a>
+              <a href={videoUrl} target="_blank" rel="noopener noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: 4, background: "#EF4444", color: "white", borderRadius: 8, padding: "6px 12px", fontSize: 12, fontWeight: 700, textDecoration: "none" }}>▶ Video</a>
             )}
           </div>
         </div>
@@ -444,43 +435,133 @@ export default function App() {
           {entries.length === 0 ? (
             <div style={{ color: "#aaa", textAlign: "center", marginTop: 40 }}>No history yet</div>
           ) : (
-            [...entries].reverse().map((e, i) => (
-              <div key={i} style={{
-                background: "white", borderRadius: 10,
-                padding: "12px 16px", marginBottom: 8,
-                display: "flex", justifyContent: "space-between",
-                alignItems: "center",
-                boxShadow: "0 1px 3px rgba(0,0,0,0.06)",
-              }}>
-                <span style={{ color: "#555", fontSize: 14 }}>{formatDate(e.date)}</span>
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <span style={{ fontWeight: 700, fontSize: 18, color: "#111" }}>{e.weight}</span>
-                  <button onClick={() => setConfirmDelete({ type: "history", exerciseId: historyExercise.id, entryIndex: i })} style={{
-                    background: "#FEE2E2", color: "#EF4444",
-                    border: "none", borderRadius: 6,
-                    padding: "4px 8px", fontSize: 12,
-                    cursor: "pointer", fontWeight: 700,
-                  }}>✕</button>
+            [...entries].reverse().map((e, i) => {
+              const isEntryPR = parseFloat(e.weight) === pr;
+              return (
+                <div key={i} style={{ background: "white", borderRadius: 10, padding: "12px 16px", marginBottom: 8, display: "flex", justifyContent: "space-between", alignItems: "center", boxShadow: "0 1px 3px rgba(0,0,0,0.06)" }}>
+                  <span style={{ color: "#555", fontSize: 14 }}>{formatDate(e.date)}</span>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <span style={{ fontWeight: 700, fontSize: 18, color: "#111" }}>{e.weight}{isEntryPR ? " 🏆" : ""}</span>
+                    <button onClick={() => setConfirmDelete({ type: "history", exerciseId: historyExercise.id, entryIndex: i })} style={{ background: "#FEE2E2", color: "#EF4444", border: "none", borderRadius: 6, padding: "4px 8px", fontSize: 12, cursor: "pointer", fontWeight: 700 }}>✕</button>
+                  </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
         <Toast />
-        {confirmDelete?.type === "history" && (
-          <DeleteModal onConfirm={() => handleDeleteHistoryEntry(confirmDelete.exerciseId, confirmDelete.entryIndex)} />
-        )}
+        {confirmDelete?.type === "history" && <DeleteModal onConfirm={() => handleDeleteHistoryEntry(confirmDelete.exerciseId, confirmDelete.entryIndex)} />}
       </div>
     );
   }
 
-  // Main view
+  // Progress view
+  if (view === "progress") {
+    const progressWorkouts = Object.entries(WORKOUTS);
+    const currentStrength = WORKOUTS[progressTab]?.strength || [];
+
+    // Find latest PR across all exercises for banner
+    let latestPR = null;
+    ALL_STRENGTH.forEach(ex => {
+      const entries = history[ex.id] || [];
+      if (!entries.length) return;
+      const pr = getPR(ex.id, history);
+      const prEntry = entries.filter(e => parseFloat(e.weight) === pr).slice(-1)[0];
+      if (prEntry && (!latestPR || prEntry.date > latestPR.date)) {
+        latestPR = { name: ex.name, weight: pr, date: prEntry.date };
+      }
+    });
+
+    return (
+      <div style={{ minHeight: "100vh", background: "#F9FAFB", fontFamily: "Georgia, serif" }}>
+        <div style={{ background: "#111", padding: "18px 20px 0", position: "sticky", top: 0, zIndex: 10 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 2 }}>
+            <div style={{ color: "white", fontWeight: 700, fontSize: 22 }}>Progress</div>
+            <button onClick={() => setView("workout")} style={{ background: "none", border: "none", color: "#F97316", fontSize: 14, cursor: "pointer", padding: 0 }}>← Back</button>
+          </div>
+          <div style={{ color: "#888", fontSize: 12, marginBottom: 14 }}>Your strength over time</div>
+          <div style={{ display: "flex" }}>
+            {progressWorkouts.map(([key, w]) => (
+              <button key={key} onClick={() => setProgressTab(key)} style={{
+                flex: 1, background: "none", border: "none",
+                borderBottom: progressTab === key ? "3px solid #F97316" : "3px solid transparent",
+                color: progressTab === key ? "white" : "#666",
+                fontWeight: progressTab === key ? 700 : 400,
+                fontSize: 12, padding: "8px 4px", cursor: "pointer",
+              }}>{w.emoji} {w.label}</button>
+            ))}
+          </div>
+        </div>
+
+        <div style={{ padding: "16px 16px 100px" }}>
+          {latestPR && (
+            <div style={{ background: "#FEF3C7", border: "1px solid #FDE68A", borderRadius: 10, padding: "12px 14px", marginBottom: 16, display: "flex", alignItems: "center", gap: 10 }}>
+              <div style={{ fontSize: 24 }}>🏆</div>
+              <div>
+                <div style={{ fontSize: 13, color: "#92400E", fontWeight: 700 }}>Personal record!</div>
+                <div style={{ fontSize: 12, color: "#B45309" }}>{latestPR.name} — {latestPR.weight} lbs on {formatDate(latestPR.date)}</div>
+              </div>
+            </div>
+          )}
+
+          {currentStrength.map(ex => {
+            const entries = history[ex.id] || [];
+            const pr = getPR(ex.id, history);
+            const lastWeight = getLastWeight(ex.id, history);
+            const typeIcon = TYPE_ICON[EXERCISE_TYPE[ex.id]] || "";
+            const isCurrentPR = lastWeight && parseFloat(lastWeight) === pr;
+
+            return (
+              <div key={ex.id} style={{ background: "white", borderRadius: 12, padding: "12px 14px", marginBottom: 8, borderLeft: "3px solid #16A34A", boxShadow: "0 1px 3px rgba(0,0,0,0.06)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontWeight: 600, fontSize: 14, color: "#111" }}>
+                      {ex.name} {typeIcon}
+                    </div>
+                    <div style={{ fontSize: 11, color: "#888", marginTop: 1 }}>{ex.detail}</div>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    {entries.length >= 2 && <Sparkline data={entries.slice(-6)} isPR={isCurrentPR} />}
+                    <div style={{ textAlign: "right", minWidth: 56 }}>
+                      {pr ? (
+                        <>
+                          <div style={{ fontWeight: 700, fontSize: 16, color: "#111" }}>
+                            {pr} lbs{isCurrentPR ? " 🏆" : ""}
+                          </div>
+                          <div style={{ fontSize: 10, color: "#888" }}>best</div>
+                        </>
+                      ) : (
+                        <div style={{ fontSize: 12, color: "#ccc" }}>no data</div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                {entries.length >= 2 && (
+                  <button onClick={() => { setHistoryExercise(ex); setView("exerciseHistory"); }} style={{
+                    background: "none", border: "none", color: "#16A34A",
+                    fontSize: 11, cursor: "pointer", padding: "6px 0 0", textDecoration: "underline",
+                  }}>View full history</button>
+                )}
+              </div>
+            );
+          })}
+
+          {currentStrength.every(ex => !history[ex.id]?.length) && (
+            <div style={{ textAlign: "center", color: "#aaa", marginTop: 40, fontSize: 14 }}>
+              No data yet for {WORKOUTS[progressTab].label}.<br />Log some workouts to see progress here.
+            </div>
+          )}
+        </div>
+
+        <Toast />
+      </div>
+    );
+  }
+
+  // Main workout view
   return (
     <div style={{ minHeight: "100vh", background: "#F9FAFB", fontFamily: "Georgia, serif" }}>
-      <div style={{
-        background: "#111", padding: "18px 20px 0",
-        position: "sticky", top: 0, zIndex: 10,
-      }}>
+      <div style={{ background: "#111", padding: "18px 20px 0", position: "sticky", top: 0, zIndex: 10 }}>
         <div style={{ color: "white", fontWeight: 700, fontSize: 22, marginBottom: 2 }}>Sara's Workouts</div>
         <div style={{ color: "#F97316", fontSize: 12, marginBottom: 14 }}>
           {new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}
@@ -492,33 +573,46 @@ export default function App() {
               borderBottom: tab === key ? "3px solid #F97316" : "3px solid transparent",
               color: tab === key ? "white" : "#666",
               fontWeight: tab === key ? 700 : 400,
-              fontSize: 13, padding: "8px 4px",
-              cursor: "pointer", transition: "all 0.15s",
-            }}>
-              {w.emoji} {w.label}
-            </button>
+              fontSize: 13, padding: "8px 4px", cursor: "pointer", transition: "all 0.15s",
+            }}>{w.emoji} {w.label}</button>
           ))}
         </div>
       </div>
 
-      <div style={{
-        background: "#FFF7ED", borderBottom: "1px solid #FED7AA",
-        padding: "10px 20px", fontSize: 13,
-        color: "#92400E", fontStyle: "italic",
-      }}>
+      <div style={{ background: "#FFF7ED", borderBottom: "1px solid #FED7AA", padding: "10px 20px", fontSize: 13, color: "#92400E", fontStyle: "italic" }}>
         🎯 {workout.goal}
       </div>
 
-      <div style={{ padding: "16px 16px 40px" }}>
+      <div style={{ background: "white", borderBottom: "1px solid #F3F4F6", padding: "8px 16px", display: "flex", gap: 16 }}>
+        {Object.entries(TYPE_ICON).map(([type, icon]) => (
+          <span key={type} style={{ fontSize: 12, color: "#666" }}>
+            {icon} {type === "bodyweight" ? "Bodyweight" : type === "weights" ? "Free Weights" : "Machine"}
+          </span>
+        ))}
+      </div>
+
+      <div style={{ padding: "16px 16px 100px" }}>
         {renderSection("warmUp")}
         {renderSection("strength")}
         {renderSection("cardio")}
       </div>
 
+      {/* Floating progress button - bottom center */}
+      <button onClick={() => setView("progress")} style={{
+        position: "fixed", bottom: 28, left: "50%", transform: "translateX(-50%)",
+        background: "#111", color: "white", border: "none",
+        borderRadius: 50, padding: "12px 24px",
+        fontSize: 14, fontWeight: 700, cursor: "pointer",
+        display: "flex", alignItems: "center", gap: 7,
+        boxShadow: "0 4px 20px rgba(0,0,0,0.3)",
+        zIndex: 50, fontFamily: "Georgia, serif",
+        whiteSpace: "nowrap",
+      }}>
+        📈 View Progress
+      </button>
+
       <Toast />
-      {confirmDelete?.type === "current" && (
-        <DeleteModal onConfirm={() => handleDeleteCurrentLog(confirmDelete.exerciseId)} />
-      )}
+      {confirmDelete?.type === "current" && <DeleteModal onConfirm={() => handleDeleteCurrentLog(confirmDelete.exerciseId)} />}
     </div>
   );
 }
