@@ -249,6 +249,41 @@ export default function App() {
 
   const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(null), 2200); };
 
+  const [emailModal, setEmailModal] = useState(false);
+  const [emailAddress, setEmailAddress] = useState("");
+
+  const buildEmailBody = () => {
+    const date = new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+    let body = `Sara's Workout Progress Report\nExported: ${date}\n\n`;
+    Object.entries(WORKOUTS).forEach(([, workout]) => {
+      body += `${"=".repeat(30)}\n${workout.label.toUpperCase()}\n${"=".repeat(30)}\n\n`;
+      (workout.strength || []).forEach(ex => {
+        const entries = history[ex.id] || [];
+        if (!entries.length) return;
+        const pr = getPR(ex.id, history);
+        const typeIcon = TYPE_ICON[EXERCISE_TYPE[ex.id]] || "";
+        body += `${ex.name} ${typeIcon}\n`;
+        body += `Best: ${pr} lbs\n`;
+        body += `History:\n`;
+        [...entries].reverse().forEach(e => {
+          const isPR = parseFloat(e.weight) === pr;
+          body += `  ${formatDate(e.date)} - ${e.weight} lbs${isPR ? " (PR)" : ""}\n`;
+        });
+        body += "\n";
+      });
+    });
+    return body;
+  };
+
+  const handleSendEmail = () => {
+    if (!emailAddress.trim()) return;
+    const subject = encodeURIComponent("Sara's Workout Progress Report");
+    const body = encodeURIComponent(buildEmailBody());
+    window.location.href = `mailto:${emailAddress.trim()}?subject=${subject}&body=${body}`;
+    setEmailModal(false);
+    setEmailAddress("");
+  };
+
   const getDisplayWeight = (exerciseId) => {
     // Show today's log if exists, else pre-fill from last workout
     if (todayLogs[exerciseId]) return todayLogs[exerciseId];
@@ -478,7 +513,10 @@ export default function App() {
             <div style={{ color: "white", fontWeight: 700, fontSize: 22 }}>Progress</div>
             <button onClick={() => setView("workout")} style={{ background: "none", border: "none", color: "#F97316", fontSize: 14, cursor: "pointer", padding: 0 }}>← Back</button>
           </div>
-          <div style={{ color: "#888", fontSize: 12, marginBottom: 14 }}>Your strength over time</div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+            <div style={{ color: "#888", fontSize: 12 }}>Your strength over time</div>
+            <button onClick={() => setEmailModal(true)} style={{ background: "#F97316", color: "white", border: "none", borderRadius: 8, padding: "6px 12px", fontSize: 12, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 5 }}>✉️ Email Progress</button>
+          </div>
           <div style={{ display: "flex" }}>
             {progressWorkouts.map(([key, w]) => (
               <button key={key} onClick={() => setProgressTab(key)} style={{
@@ -553,6 +591,32 @@ export default function App() {
         </div>
 
         <Toast />
+
+        {emailModal && (
+          <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 300, padding: 20 }}>
+            <div style={{ background: "white", borderRadius: 16, padding: 24, maxWidth: 320, width: "100%", textAlign: "center" }}>
+              <div style={{ fontSize: 32, marginBottom: 8 }}>✉️</div>
+              <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 4 }}>Email Progress Report</div>
+              <div style={{ color: "#666", fontSize: 13, marginBottom: 16 }}>Your full workout history will be sent as a formatted email. Enter the address to send it to.</div>
+              <input
+                type="email"
+                inputMode="email"
+                autoFocus
+                placeholder="email@example.com"
+                value={emailAddress}
+                onChange={e => setEmailAddress(e.target.value)}
+                onKeyDown={e => e.key === "Enter" && handleSendEmail()}
+                style={{ width: "100%", padding: "10px 12px", borderRadius: 10, border: "1.5px solid #E5E7EB", fontSize: 14, outline: "none", marginBottom: 16, textAlign: "center", boxSizing: "border-box" }}
+              />
+              <div style={{ display: "flex", gap: 10 }}>
+                <button onClick={() => { setEmailModal(false); setEmailAddress(""); }} style={{ flex: 1, padding: "10px", borderRadius: 10, border: "1px solid #E5E7EB", background: "white", fontSize: 14, cursor: "pointer", fontWeight: 600 }}>Cancel</button>
+                <button onClick={handleSendEmail} style={{ flex: 1, padding: "10px", borderRadius: 10, border: "none", background: "#F97316", color: "white", fontSize: 14, cursor: "pointer", fontWeight: 700 }}>Open Mail</button>
+              </div>
+              <div style={{ fontSize: 11, color: "#aaa", marginTop: 12 }}>This will open your phone's mail app with the report pre-filled.</div>
+            </div>
+          </div>
+        )}
+
       </div>
     );
   }
