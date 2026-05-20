@@ -1,5 +1,4 @@
 import { useState, useEffect } from "react";
-import { Line } from "recharts";
 
 const EXERCISE_TYPE = {
   "fw1": "bodyweight", "fw2": "bodyweight", "fw3": "bodyweight",
